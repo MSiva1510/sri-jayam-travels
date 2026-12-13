@@ -121,3 +121,57 @@ export function pricingBreakdown(form = {}) {
 
 export const formatINR = value =>
   `₹${toAmount(value).toLocaleString('en-IN')}`
+
+// ─── Booking schedule — friendly display formats & canonical time ──
+// Display-only helpers for the Apple-style booking date/time pickers.
+// Form values stay in their canonical shapes end to end (YYYY-MM-DD for
+// dates, HH:MM 24h for times); friendly text is never written back.
+
+export const BOOKING_WEEKDAYS_SHORT = Object.freeze(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'])
+export const BOOKING_MONTHS_SHORT = Object.freeze([
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+])
+
+// 'YYYY-MM-DD' → 'Tue, 08 Dec 2026'. Built from local date parts so the
+// UTC rollover of toISOString can never shift the calendar day.
+export function formatBookingDate(dateKey) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateKey || ''))
+  if (!m) return ''
+  const year = Number(m[1])
+  const monthIndex = Number(m[2]) - 1
+  const day = Number(m[3])
+  const dt = new Date(year, monthIndex, day)
+  if (Number.isNaN(dt.getTime()) || dt.getMonth() !== monthIndex || dt.getDate() !== day) return ''
+  return `${BOOKING_WEEKDAYS_SHORT[dt.getDay()]}, ${String(day).padStart(2, '0')} ${BOOKING_MONTHS_SHORT[dt.getMonth()]} ${year}`
+}
+
+// 'HH:MM' (canonical) → friendly 12-hour display, e.g. '09:00 AM' / '12:00 PM' / '06:45 PM'.
+export function formatBookingTime(timeValue) {
+  const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(String(timeValue || ''))
+  if (!m) return ''
+  const hour24 = Number(m[1])
+  const minute = Number(m[2])
+  const meridiem = hour24 >= 12 ? 'PM' : 'AM'
+  const hour12 = hour24 % 12 || 12
+  return `${String(hour12).padStart(2, '0')}:${String(minute).padStart(2, '0')} ${meridiem}`
+}
+
+// 12-hour wheel parts → canonical 'HH:MM'.
+// 12:00 AM → 00:00, 12:00 PM → 12:00, 06:45 PM → 18:45, 09:00 AM → 09:00.
+export function toCanonicalTime(hour, minute, meridiem) {
+  const h = meridiem === 'PM' ? (hour % 12) + 12 : (hour % 12)
+  return `${String(h).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+}
+
+// Canonical 'HH:MM' → 12-hour wheel parts ({ hour: 1-12, minute, meridiem }).
+// Returns null when the value is not a time.
+// Accepts an optional seconds segment (HH:MM:SS) so DB-loaded `time` columns
+// (HH:MM:SS) normalise instead of yielding null.
+export function timePartsFromValue(value) {
+  const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(String(value || ''))
+  if (!m) return null
+  const hour24 = Number(m[1])
+  const minute = Number(m[2])
+  return { hour: hour24 % 12 || 12, minute, meridiem: hour24 >= 12 ? 'PM' : 'AM' }
+}

@@ -243,7 +243,7 @@ export function buildDashboardData({
   const gpsStatus = deriveGpsStatus(gps, nowMs)
 
   const newCustomersMonth = customers.filter(customer => customer.createdAt?.startsWith(thisMonthKey)).length
-  const corporateCustomers = customers.filter(customer => customer.type === 'corporate' || customer.type === 'agent').length
+  const selfDrivingCustomers = customers.filter(customer => customer.isSelfDriving === true).length
 
   const monthExpenses = allExpenses.filter(isThisMonth)
   const monthExpTotal = sumAmount(monthExpenses, 'amount')
@@ -454,7 +454,7 @@ export function buildDashboardData({
     customerCounts: {
       total: customers.length,
       active: customers.filter(customer => customer.status === 'active').length,
-      corporate: corporateCustomers,
+      selfDriving: selfDrivingCustomers,
       newThisPeriod: periodCustomers,
       newThisMonth: newCustomersMonth,
     },

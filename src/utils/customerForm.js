@@ -80,12 +80,15 @@ export const FIELD_RESTRICTIONS = Object.freeze({
 })
 
 export const EMPTY_CUSTOMER = Object.freeze({
+  // `type` is legacy: it is no longer editable in the form but is still
+  // written on create so existing filters and DB rows stay compatible.
   id: '', type: 'individual', status: 'active',
   name: '', mobile: '', altMobile: '', email: '',
   address: '', city: '', state: 'Tamil Nadu',
   gst: '', companyName: '', contactPerson: '', billingAddress: '',
   notes: '',
   isVip: false, isBlacklisted: false, isFrequentTraveller: false,
+  isSelfDriving: false,
   emergencyName: '', emergencyContact: '',
 })
 

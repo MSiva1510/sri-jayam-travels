@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import {
   BOOKING_FORM_DEFAULTS, AMOUNT_FIELDS, scheduleFieldsFor,
   validateBookingForm, buildBookingPayload, pricingBreakdown, formatINR, toAmount,
+  formatBookingDate, formatBookingTime, toCanonicalTime, timePartsFromValue,
 } from '../src/utils/bookingForm.js'
 
 test('defaults keep the existing booking field names and draft status', () => {
@@ -86,4 +87,34 @@ test('amounts stay independent — no fare/allowance/bata arithmetic is implied'
   assert.equal(pricingBreakdown({ fare: 'x', bata: undefined }).fare, 0)
   assert.equal(toAmount(null), 0)
   assert.equal(formatINR(4500), '₹4,500')
+})
+
+test('friendly time formats accept DB-loaded HH:MM:SS values', () => {
+  assert.equal(formatBookingTime('09:30:00'), '09:30 AM')
+  assert.equal(formatBookingTime('05:30:00'), '05:30 AM')
+  assert.equal(formatBookingTime('12:00:00'), '12:00 PM')
+  assert.equal(formatBookingTime('18:45:00'), '06:45 PM')
+  assert.equal(formatBookingTime('00:00:00'), '12:00 AM')
+  assert.equal(formatBookingTime('09:30'), '09:30 AM')
+  assert.equal(formatBookingTime('not-a-time'), '')
+})
+
+test('timePartsFromValue accepts DB-loaded HH:MM:SS values', () => {
+  assert.deepEqual(timePartsFromValue('09:30:00'), { hour: 9, minute: 30, meridiem: 'AM' })
+  assert.deepEqual(timePartsFromValue('12:00:00'), { hour: 12, minute: 0, meridiem: 'PM' })
+  assert.deepEqual(timePartsFromValue('18:45:00'), { hour: 6, minute: 45, meridiem: 'PM' })
+  assert.deepEqual(timePartsFromValue('00:00:00'), { hour: 12, minute: 0, meridiem: 'AM' })
+  assert.equal(timePartsFromValue('junk'), null)
+})
+
+test('canonical time round-trips through the 12-hour wheels', () => {
+  assert.equal(toCanonicalTime(9, 0, 'AM'), '09:00')
+  assert.equal(toCanonicalTime(12, 0, 'PM'), '12:00')
+  assert.equal(toCanonicalTime(6, 45, 'PM'), '18:45')
+  assert.equal(toCanonicalTime(12, 0, 'AM'), '00:00')
+})
+
+test('friendly date format renders canonical YYYY-MM-DD values', () => {
+  assert.equal(formatBookingDate('2026-12-08'), 'Tue, 08 Dec 2026')
+  assert.equal(formatBookingDate('bogus'), '')
 })

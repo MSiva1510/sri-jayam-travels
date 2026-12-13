@@ -20,12 +20,14 @@ test('defaults preserve original customer field names and Tamil Nadu state', () 
     'id', 'type', 'status', 'name', 'mobile', 'altMobile', 'email',
     'address', 'city', 'state', 'gst', 'companyName', 'contactPerson',
     'billingAddress', 'notes', 'isVip', 'isBlacklisted', 'isFrequentTraveller',
-    'emergencyName', 'emergencyContact',
+    'isSelfDriving', 'emergencyName', 'emergencyContact',
   ]) {
     assert.ok(key in EMPTY_CUSTOMER, `missing ${key}`)
   }
   assert.equal(EMPTY_CUSTOMER.state, 'Tamil Nadu')
+  // `type` is legacy-only: still written on create, no longer editable.
   assert.equal(EMPTY_CUSTOMER.type, 'individual')
+  assert.equal(EMPTY_CUSTOMER.isSelfDriving, false)
   assert.equal(EMPTY_CUSTOMER.status, 'active')
 })
 
@@ -82,6 +84,7 @@ test('payload keeps all flags and customer fields, only adding id and timestamps
     isVip: true,
     isFrequentTraveller: true,
     isBlacklisted: false,
+    isSelfDriving: true,
     emergencyName: 'Anand',
     emergencyContact: '9123456780',
     createdAt: '2026-01-01T00:00:00.000Z',
@@ -97,7 +100,7 @@ test('payload keeps all flags and customer fields, only adding id and timestamps
   for (const key of [
     'name', 'mobile', 'altMobile', 'email', 'address', 'city', 'state',
     'gst', 'companyName', 'contactPerson', 'billingAddress', 'notes',
-    'isVip', 'isFrequentTraveller', 'isBlacklisted',
+    'isVip', 'isFrequentTraveller', 'isBlacklisted', 'isSelfDriving',
     'emergencyName', 'emergencyContact',
   ]) {
     assert.deepEqual(payload[key], form[key], `payload changed ${key}`)
@@ -106,4 +109,23 @@ test('payload keeps all flags and customer fields, only adding id and timestamps
   const fresh = buildCustomerPayload(VALID, { now: 'now', newId: 'CUS-NEW' })
   assert.equal(fresh.id, 'CUS-NEW')
   assert.equal(fresh.createdAt, 'now')
+})
+
+test('self-driving round-trips as a boolean through the payload', () => {
+  const on = buildCustomerPayload(
+    { ...VALID, isSelfDriving: true },
+    { now: 'now', newId: 'CUS-SD-ON' },
+  )
+  assert.equal(on.isSelfDriving, true)
+
+  const off = buildCustomerPayload(
+    { ...VALID, isSelfDriving: false },
+    { now: 'now', newId: 'CUS-SD-OFF' },
+  )
+  assert.equal(off.isSelfDriving, false)
+
+  // New customers inherit the documented default from EMPTY_CUSTOMER.
+  const fresh = buildCustomerPayload(VALID, { now: 'now', newId: 'CUS-SD-NEW' })
+  assert.equal(fresh.isSelfDriving, false)
+  assert.equal(typeof fresh.isSelfDriving, 'boolean')
 })

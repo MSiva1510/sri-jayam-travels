@@ -38,6 +38,9 @@ const harness = {
 }
 window.__modalHarness = harness
 
+// Legacy corporate row: `type` is only kept for backward compatibility and
+// `isSelfDriving` is absent entirely, so the edit flow proves legacy values
+// survive and company details auto-open the Business details block.
 const customer = editing ? {
   id: 'CUS-1001',
   name: 'Asha Traders',

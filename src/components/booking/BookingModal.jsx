@@ -11,12 +11,14 @@ import {
 import ModalOverlay from '../ui/ModalOverlay'
 import Button from '../ui/Button'
 import IconButton from '../ui/IconButton'
-import { fieldCls, Select as FieldSelect, Textarea as FieldTextarea } from '../ui/Field'
+import { Select as FieldSelect, Textarea as FieldTextarea } from '../ui/Field'
 import TripTypeSelector from './TripTypeSelector'
 import FormSection from './FormSection'
 import CustomerFields from './CustomerFields'
 import RouteFields from './RouteFields'
 import PricingFields from './PricingFields'
+import BookingDateField from './BookingDateField'
+import BookingTimeField from './BookingTimeField'
 import {
   BOOKING_STATUSES, generateBookingNumber, getWorkflowTransitions,
 } from '../../data/tripTypes'
@@ -34,6 +36,9 @@ export default function BookingModal({ booking, onClose, onSave, userName }) {
   const [submitError, setSubmitError] = useState('')
   const [saving, setSaving] = useState(false)
   const [overrideWorkflow, setOverrideWorkflow] = useState(false)
+  // Schedule field whose Apple-style picker currently owns the dialog
+  // (drives Esc handling + open/close coordination with the pickers).
+  const [pickerKey, setPickerKey] = useState(null)
   const firstFieldRef = useRef(null)
   const dialogRef = useRef(null)
   const initialSnapshot = useRef(JSON.stringify(form))
@@ -67,23 +72,37 @@ export default function BookingModal({ booking, onClose, onSave, userName }) {
   }, [dirty])
   useEffect(() => {
     const onKey = e => {
-      if (e.key === 'Escape' && !e.defaultPrevented) requestClose()
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        // An open schedule picker closes itself (Esc) and restores focus to
+        // its trigger; the modal should not treat it as a dialog dismiss.
+        if (pickerKey) return
+        requestClose()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirty, saving])
+  }, [dirty, saving, pickerKey])
 
   // Keep Tab inside the dialog. Leaflet's map controls are included when the
-  // map picker is open; hidden radio cards (tabIndex -1) are skipped.
+  // map picker is open; hidden radio cards (tabIndex -1) are skipped; while a
+  // schedule picker is open its portaled panel is included in the trap.
   useEffect(() => {
     const node = dialogRef.current
     if (!node) return
+    const panel = pickerKey ? document.getElementById(`bk-${pickerKey}-popover`) : null
+    const containers = panel ? [node, panel] : [node]
     const onTab = e => {
       if (e.key !== 'Tab') return
-      const focusable = Array.from(node.querySelectorAll(
-        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-      )).filter(el => el.tabIndex >= 0 && (el.offsetParent !== null || el === document.activeElement))
+      const focusable = []
+      for (const c of containers) {
+        if (!c) continue
+        for (const el of Array.from(c.querySelectorAll(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        ))) {
+          if (el.tabIndex >= 0 && (el.offsetParent !== null || el === document.activeElement)) focusable.push(el)
+        }
+      }
       if (!focusable.length) return
       const first = focusable[0]
       const last = focusable[focusable.length - 1]
@@ -95,9 +114,9 @@ export default function BookingModal({ booking, onClose, onSave, userName }) {
         first.focus()
       }
     }
-    node.addEventListener('keydown', onTab)
-    return () => node.removeEventListener('keydown', onTab)
-  }, [])
+    document.addEventListener('keydown', onTab)
+    return () => document.removeEventListener('keydown', onTab)
+  }, [pickerKey])
 
   const schedule = useMemo(() => scheduleFieldsFor(form.type), [form.type])
   const transitions = useMemo(() => getWorkflowTransitions(initialStatus), [initialStatus])
@@ -195,17 +214,34 @@ export default function BookingModal({ booking, onClose, onSave, userName }) {
                     className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5 uppercase tracking-wide">
                     {field.label}{field.required && <span className="text-red-500 ml-1">*</span>}
                   </label>
-                  <input
-                    id={`bk-${field.key}`}
-                    type={field.inputType}
-                    min={field.key === 'returnDate' ? (form.startDate || undefined) : undefined}
-                    value={form[field.key] || ''}
-                    aria-invalid={!!fieldError(field.key)}
-                    onChange={e => upd({ [field.key]: e.target.value })}
-                    className={`${fieldCls} tabular-nums`}
-                  />
+                  {field.inputType === 'date' ? (
+                    <BookingDateField
+                      id={`bk-${field.key}`}
+                      value={form[field.key] || ''}
+                      onChange={v => upd({ [field.key]: v })}
+                      error={fieldError(field.key)}
+                      errorId={fieldError(field.key) ? `${field.key}-error` : undefined}
+                      required={field.required}
+                      min={field.key === 'returnDate' ? (form.startDate || undefined) : undefined}
+                      ariaLabel={field.label}
+                      open={pickerKey === field.key}
+                      onOpenChange={open => setPickerKey(open ? field.key : null)}
+                    />
+                  ) : (
+                    <BookingTimeField
+                      id={`bk-${field.key}`}
+                      value={form[field.key] || ''}
+                      onChange={v => upd({ [field.key]: v })}
+                      error={fieldError(field.key)}
+                      errorId={fieldError(field.key) ? `${field.key}-error` : undefined}
+                      required={field.required}
+                      ariaLabel={field.label}
+                      open={pickerKey === field.key}
+                      onOpenChange={open => setPickerKey(open ? field.key : null)}
+                    />
+                  )}
                   {fieldError(field.key) && (
-                    <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400 mt-1">
+                    <p id={`${field.key}-error`} role="alert" className="text-xs font-medium text-red-600 dark:text-red-400 mt-1">
                       {fieldError(field.key)}
                     </p>
                   )}

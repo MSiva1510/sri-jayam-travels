@@ -2,9 +2,9 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Plus, Phone, MapPin, Edit2, Trash2,
-  ChevronDown, ChevronUp, Building2,
+  ChevronDown, ChevronUp, Building2, CarFront,
   FileText, Star, Repeat, Ban, Calendar,
-  AlertTriangle, User,
+  AlertTriangle, User, Users, Search,
 } from 'lucide-react'
 import PageHeader from '../components/ui/PageHeader'
 import Avatar     from '../components/ui/Avatar'
@@ -17,23 +17,25 @@ import { useToast } from '../components/ui/Toast'
 import { useAuth } from '../context/AuthContext'
 import {
   loadCustomers, saveCustomer, deleteCustomer,
-  CUSTOMER_TYPES, getCustomerTypeCfg, getCustomerStats,
-  computeAutoFlags, effectiveFlags,
+  getCustomerStats, computeAutoFlags, effectiveFlags,
+  isSelfDrivingCustomer,
 } from '../data/customerData'
 import { loadBookings } from '../data/tripTypes'
 import CustomerModal from '../components/customers/CustomerModal'
 import { addAuditEvent } from '../data/auditLogData'
 import { pageSizeFor } from '../utils/zoomPageSize'
+import { matchesDriveFilter, computeDriveCounts, resolveActiveKpi } from '../utils/customerFilters'
 
 // ─────────────────────────────────────────────────────────────
-//  Type badge
+//  Self-driving badge — fixed teal so it stays distinct from the
+//  VIP amber / Frequent blue / Blacklisted red flags and legible on
+//  a pale custom accent.
 // ─────────────────────────────────────────────────────────────
-function TypeBadge({ type }) {
-  const cfg = getCustomerTypeCfg(type)
+function SelfDrivingBadge({ className = '' }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 rounded-full ${cfg.badge}`}>
-      <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />
-      {cfg.label}
+    <span className={`inline-flex flex-shrink-0 items-center gap-1 rounded-full bg-teal-500/10 px-2 py-0.5 text-[10px] font-bold text-teal-700 dark:text-teal-300 ${className}`}>
+      <CarFront size={11} strokeWidth={2.25} aria-hidden="true" />
+      Self-drive
     </span>
   )
 }
@@ -42,7 +44,6 @@ function TypeBadge({ type }) {
 //  Customer Profile (expanded details)
 // ─────────────────────────────────────────────────────────────
 function CustomerProfile({ customer, bookings, auto, onEdit, onDelete, onBooking, onFlag, canEdit, canDelete }) {
-  const isCorp = customer.type === 'corporate' || customer.type === 'agent'
   const stats = getCustomerStats(customer.id, customer.name, bookings)
   const eff = effectiveFlags(customer, auto || { autoIsVip: false, autoIsFrequentTraveller: false, reasons: [] })
 
@@ -98,7 +99,9 @@ function CustomerProfile({ customer, bookings, auto, onEdit, onDelete, onBooking
       <div className="grid grid-cols-2 gap-4">
         {renderField('Customer No.', customer.customer_id)}
         {renderField('Name', customer.name)}
-        {renderField('Type', getCustomerTypeCfg(customer.type).label)}
+        {renderField('Driving',
+          isSelfDrivingCustomer(customer) ? <SelfDrivingBadge /> : <span className="text-[var(--ap-text-2)]">Regular</span>,
+          <CarFront size={14} />)}
         {renderField('Mobile', customer.mobile, <Phone size={14} />, `tel:${customer.mobile}`)}
         {renderField('Alternate', customer.altMobile)}
         {renderField('Email', customer.email)}
@@ -117,8 +120,11 @@ function CustomerProfile({ customer, bookings, auto, onEdit, onDelete, onBooking
         </>
       )}
 
-      {/* Corporate */}
-      {isCorp && (customer.companyName || customer.gst) && (
+      {/* Business details — shown when the customer actually has them.
+          `billingAddress` aliases `address` in normalizeCustomer, so it only
+          counts when it differs (otherwise every row gets a duplicate block). */}
+      {(customer.companyName || customer.contactPerson || customer.gst ||
+        (customer.billingAddress && customer.billingAddress !== customer.address)) && (
         <>
           <div className="border-t border-[var(--ap-border)] pt-3" />
           <div className="grid grid-cols-2 gap-4">
@@ -267,7 +273,7 @@ export default function Customers() {
   const [loading,      setLoading]      = useState(true)
   const [showAdd,      setShowAdd]      = useState(false)
   const [editCustomer, setEditCustomer] = useState(null)
-  const [typeFilter,   setTypeFilter]   = useState('all')
+  const [driveFilter,  setDriveFilter]  = useState('all')
   const [flagFilter,   setFlagFilter]   = useState('all')
   const [newThisMonthFilter, setNewThisMonthFilter] = useState(false)
   const [customerSearch, setCustomerSearch] = useState('')
@@ -323,7 +329,7 @@ export default function Customers() {
     try {
       await saveCustomer(customer)
       if (isNew) {
-        addAuditEvent('CUSTOMER_ADDED', { description: `${customer.name} — ${customer.type || 'individual'}` })
+        addAuditEvent('CUSTOMER_ADDED', { description: customer.name })
       }
       await reload()
       // The modal owns its exit animation and calls onClose when it finishes.
@@ -370,7 +376,7 @@ export default function Customers() {
   const filtered = useMemo(() => {
     const now = new Date()
     return customers
-      .filter(c => typeFilter === 'all' || c.type === typeFilter)
+      .filter(c => matchesDriveFilter(c, driveFilter))
       .filter(c => {
         const eff = effectiveFlags(c, customerAuto[c.id] || { autoIsVip: false, autoIsFrequentTraveller: false, reasons: [] })
         if (flagFilter === 'vip')         return eff.isVip
@@ -394,12 +400,12 @@ export default function Customers() {
         sortBy === 'recent' ? (b.updatedAt || '').localeCompare(a.updatedAt || '') :
         0
       )
-  }, [customers, typeFilter, flagFilter, sortBy, bookings, newThisMonthFilter, customerSearch])
+  }, [customers, driveFilter, flagFilter, sortBy, bookings, newThisMonthFilter, customerSearch])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const safePage = Math.min(Math.max(1, page), totalPages)
   const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize)
-  useEffect(() => { setPage(1) }, [typeFilter, flagFilter, sortBy, customers.length, pageSize, newThisMonthFilter, customerSearch])
+  useEffect(() => { setPage(1) }, [driveFilter, flagFilter, sortBy, customers.length, pageSize, newThisMonthFilter, customerSearch])
 
   const pageItems = (() => {
     if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1)
@@ -419,12 +425,56 @@ export default function Customers() {
     setGoPage('')
   }
 
-  const corporateCount = customers.filter(c => c.type === 'corporate' || c.type === 'agent').length
+  const driveCounts = computeDriveCounts(customers)
   const newThisMonth = customers.filter(c => {
     const created = new Date(c.createdAt || 0)
     const now = new Date()
     return created.getMonth() === now.getMonth() && created.getFullYear() === now.getFullYear()
   }).length
+
+  // Counts are only trustworthy once the load settled; until then the KPI row
+  // shows "—" and the cards stop acting as filters.
+  const statsReady = !loading && !loadError
+  const activeKpi = resolveActiveKpi({ driveFilter, flagFilter, newThisMonthFilter })
+
+  const vipCount = customers.filter(c => effectiveFlags(c, customerAuto[c.id] || {}).isVip).length
+  const frequentCount = customers.filter(c => effectiveFlags(c, customerAuto[c.id] || {}).isFrequentTraveller).length
+
+  // Flags and driving type are separate axes: picking one clears the other so
+  // the visible rows always match the single highlighted card.
+  const handleKpiClick = (key) => {
+    if (key === 'all') {
+      setDriveFilter('all'); setFlagFilter('all'); setNewThisMonthFilter(false); setSortBy('name')
+    } else if (key === 'self' || key === 'regular') {
+      setDriveFilter(prev => (prev === key ? 'all' : key))
+      setFlagFilter('all'); setNewThisMonthFilter(false); setSortBy('name')
+    } else if (key === 'vip' || key === 'frequent') {
+      setFlagFilter(prev => (prev === key ? 'all' : key))
+      setDriveFilter('all'); setNewThisMonthFilter(false); setSortBy('name')
+    } else if (key === 'new') {
+      setNewThisMonthFilter(prev => !prev)
+      setDriveFilter('all'); setFlagFilter('all'); setSortBy('recent')
+    }
+    setPage(1)
+  }
+
+  const clearFilters = () => {
+    setCustomerSearch('')
+    setDriveFilter('all')
+    setFlagFilter('all')
+    setNewThisMonthFilter(false)
+    setSortBy('name')
+    setPage(1)
+  }
+
+  const kpiCards = [
+    { key: 'all',      label: 'Total',          value: driveCounts.total,   icon: Users,    tone: 'gray',   ariaLabel: `Total Customers: ${driveCounts.total}` },
+    { key: 'self',     label: 'Self-Driving',   value: driveCounts.self,    icon: CarFront, tone: 'teal',   ariaLabel: `Self-Driving: ${driveCounts.self}` },
+    { key: 'regular',  label: 'Regular',        value: driveCounts.regular, icon: User,     tone: 'blue',   ariaLabel: `Regular Customers: ${driveCounts.regular}` },
+    { key: 'vip',      label: 'VIP',            value: vipCount,            icon: Star,     tone: 'amber',  ariaLabel: `VIP customers: ${vipCount}` },
+    { key: 'frequent', label: 'Frequent',       value: frequentCount,       icon: Repeat,   tone: 'violet', ariaLabel: `Frequent customers: ${frequentCount}` },
+    { key: 'new',      label: 'New This Month', value: newThisMonth,        icon: Calendar, tone: 'green',  ariaLabel: `New this month: ${newThisMonth}` },
+  ]
 
   if (user?.role === 'driver') {
     return (
@@ -443,12 +493,13 @@ export default function Customers() {
     <div className="space-y-3 md:space-y-2 animate-fade-up">
       <PageHeader compact
         title="Customers"
-        subtitle={`${customers.length} customers in directory`}
+        subtitle={loading ? 'Loading customers…' : `${customers.length} customers in directory`}
         action={
           <div className="flex items-center gap-2">
             <input
               type="text"
               placeholder="Search customers…"
+              aria-label="Search customers"
               value={customerSearch}
               onChange={e => setCustomerSearch(e.target.value)}
               className="px-3 py-2 rounded-xl border border-[var(--ap-border)] bg-[var(--ap-surface-2)] text-xs text-slate-700 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-blue-500 w-64"
@@ -464,54 +515,56 @@ export default function Customers() {
         <Callout tone="red" icon={AlertTriangle} title={loadError} actionLabel="Retry" onAction={reload} />
       )}
 
-      {/* Widgets — one row, all 6 cards side by side, no scroll, no wrap */}
-      <div className="grid grid-cols-6 gap-1">
-        {[
-          { label:'Total',      value: customers.length,  icon: User,        tone:'gray',   kind:'type', filter:'all',        tap:true  },
-          { label:'Individual', value: customers.filter(c=>c.type==='individual').length, icon: User, tone:'blue', kind:'type', filter:'individual', tap:true },
-          { label:'Corporate',  value: corporateCount,    icon: Building2,   tone:'violet', kind:'type', filter:'corporate',  tap:true  },
-          { label:'VIP',        value: customers.filter(c=>effectiveFlags(c, customerAuto[c.id]||{}).isVip).length,         icon: Star,   tone:'amber', kind:'flag', filter:'vip', tap:true },
-          { label:'Frequent',   value: customers.filter(c=>effectiveFlags(c, customerAuto[c.id]||{}).isFrequentTraveller).length, icon: Repeat, tone:'blue', kind:'flag', filter:'frequent', tap:true },
-          { label:'New This Month', value: newThisMonth,  icon: Calendar,    tone:'green',  kind:'newthismonth', tap:true },
-        ].map(s => (
-          <MetricCard key={s.label} icon={s.icon} tone={s.tone} label={s.label} value={s.value}
-            onClick={s.tap ? () => {
-              if (s.kind === 'flag') {
-                setFlagFilter(s.filter)
-                setTypeFilter('all')
-                setSortBy('name')
-                setNewThisMonthFilter(false)
-              } else if (s.kind === 'newthismonth') {
-                setNewThisMonthFilter(!newThisMonthFilter)
-                setTypeFilter('all')
-                setFlagFilter('all')
-                setSortBy('recent')
-              } else {
-                setTypeFilter(s.filter)
-                setFlagFilter('all')
-                setSortBy('name')
-                setNewThisMonthFilter(false)
-              }
-              setPage(1)
-            } : undefined}
-            className={s.tap && (s.kind === 'flag' ? flagFilter === s.filter : s.kind === 'newthismonth' ? newThisMonthFilter : typeFilter === s.filter) ? 'ring-2 ring-blue-500/40' : ''} />
+      {/* Widgets — six filter cards. Two per row on phones (the old
+          grid-cols-6 squeezed them at 390px), one row from lg up. */}
+      <div
+        role="group"
+        aria-label="Customer filters"
+        aria-busy={loading}
+        className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-1.5 lg:grid-cols-6 lg:gap-1"
+      >
+        {kpiCards.map(s => (
+          <MetricCard
+            key={s.key}
+            icon={s.icon}
+            tone={s.tone}
+            label={s.label}
+            value={statsReady ? s.value : '—'}
+            onClick={statsReady ? () => handleKpiClick(s.key) : undefined}
+            pressed={activeKpi === s.key}
+            ariaLabel={s.ariaLabel}
+            className={statsReady && activeKpi === s.key ? 'ring-2 ring-[color-mix(in_srgb,var(--ap-accent)_35%,transparent)]' : ''}
+          />
         ))}
       </div>
 
       {/* Single slim filter row — no sliders */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-          {filtered.length} customer{filtered.length !== 1 ? 's' : ''}
+          {loading ? 'Loading…' : `${filtered.length} customer${filtered.length !== 1 ? 's' : ''}`}
         </p>
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="w-[140px]">
-            <FieldSelect value={typeFilter} onChange={e => { setTypeFilter(e.target.value); setPage(1) }} aria-label="Filter by type">
-              <option value="all">All Types</option>
-              {CUSTOMER_TYPES.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+          <div className="w-[164px]">
+            <FieldSelect value={driveFilter} onChange={e => {
+              // Driving type and flags are separate axes; picking one clears the
+              // other so the highlighted card always matches the visible rows.
+              setDriveFilter(e.target.value)
+              setFlagFilter('all')
+              setNewThisMonthFilter(false)
+              setPage(1)
+            }} aria-label="Filter by driving type">
+              <option value="all">All Customers</option>
+              <option value="self">Self-Driving</option>
+              <option value="regular">Regular Customers</option>
             </FieldSelect>
           </div>
           <div className="w-[130px]">
-            <FieldSelect value={flagFilter} onChange={e => { setFlagFilter(e.target.value); setPage(1) }} aria-label="Filter by flag">
+            <FieldSelect value={flagFilter} onChange={e => {
+              setFlagFilter(e.target.value)
+              setDriveFilter('all')
+              setNewThisMonthFilter(false)
+              setPage(1)
+            }} aria-label="Filter by flag">
               <option value="all">All Flags</option>
               <option value="vip">VIP</option>
               <option value="frequent">Frequent</option>
@@ -544,11 +597,19 @@ export default function Customers() {
           ))}
         </div>
       ) : filtered.length === 0 ? (
-        <div className="ap-surface rounded-2xl">
-          <EmptyState icon={User} title="No customers found"
-            description="Add your first customer to get started."
-            action={canAdd ? <Button icon={Plus} size="sm" onClick={() => setShowAdd(true)}>Add First Customer</Button> : undefined} />
-        </div>
+        customers.length === 0 ? (
+          <div className="ap-surface rounded-2xl">
+            <EmptyState icon={User} title="No customers found"
+              description="Add your first customer to get started."
+              action={canAdd ? <Button icon={Plus} size="sm" onClick={() => setShowAdd(true)}>Add First Customer</Button> : undefined} />
+          </div>
+        ) : (
+          <div className="ap-surface rounded-2xl">
+            <EmptyState icon={Search} title="No customers match these filters"
+              description="Try a different search or clear the active filters."
+              action={<Button size="sm" onClick={clearFilters}>Clear filters</Button>} />
+          </div>
+        )
       ) : (
         <div className="space-y-2">
           {pageRows.map(c => {
@@ -598,7 +659,7 @@ export default function Customers() {
                   </div>
 
                   <div className="flex items-center gap-2 flex-shrink-0">
-                    <TypeBadge type={c.type} />
+                    {isSelfDrivingCustomer(c) && <SelfDrivingBadge />}
                     {isOpen ? <ChevronUp size={13} className="text-slate-500 dark:text-slate-400 flex-shrink-0" />
                              : <ChevronDown size={13} className="text-slate-500 dark:text-slate-400 flex-shrink-0" />}
                   </div>

@@ -4,22 +4,21 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  UserRound, MapPin, StickyNote, HeartHandshake, Building2,
+  UserRound, MapPin, StickyNote, HeartHandshake, Building2, CarFront,
   SlidersHorizontal, Star, Repeat2, Ban, Check, X, Loader2, AlertCircle,
   Phone, Mail,
 } from 'lucide-react'
 import ModalOverlay from '../ui/ModalOverlay'
 import Button from '../ui/Button'
 import IconButton from '../ui/IconButton'
-import SegmentedControl from '../ui/SegmentedControl'
 import { fieldCls } from '../ui/Field'
-import { CUSTOMER_TYPES, generateCustomerId } from '../../data/customerData'
+import { generateCustomerId } from '../../data/customerData'
 import {
   EMPTY_CUSTOMER, FIELD_RESTRICTIONS, sanitizeField,
-  validateCustomerForm, buildCustomerPayload, isBusinessCustomer,
+  validateCustomerForm, buildCustomerPayload,
 } from '../../utils/customerForm'
 
-function Section({ icon: Icon, title, subtitle, children, className = '' }) {
+function Section({ icon: Icon, title, subtitle, action, children, className = '' }) {
   return (
     <section className={`space-y-3 ${className}`}>
       <div className="flex items-start gap-2.5">
@@ -34,6 +33,7 @@ function Section({ icon: Icon, title, subtitle, children, className = '' }) {
             <p className="text-[11px] leading-snug text-[var(--ap-text-3)] mt-0.5">{subtitle}</p>
           )}
         </div>
+        {action && <div className="ml-auto flex-shrink-0">{action}</div>}
       </div>
       {children}
     </section>
@@ -122,6 +122,11 @@ const FLAGS = [
   },
 ]
 
+// Fields inside the collapsible Business details block. A validation or server
+// error on one of these must reveal the block, otherwise the form would block
+// silently on a message the user cannot see.
+const BUSINESS_FIELDS = ['companyName', 'contactPerson', 'gst', 'billingAddress']
+
 export default function CustomerModal({ customer, onClose, onSave }) {
   const isEdit = !!customer?.id
   // Edit keeps the exact incoming shape; new customers get the original defaults.
@@ -130,6 +135,11 @@ export default function CustomerModal({ customer, onClose, onSave }) {
   const [touched, setTouched] = useState({})
   const [submitted, setSubmitted] = useState(false)
   const [blacklistConfirmed, setBlacklistConfirmed] = useState(false)
+  // Progressive disclosure: opened automatically for customers that already
+  // carry company details, never closed automatically while editing.
+  const [businessOpen, setBusinessOpen] = useState(
+    () => !!(customer?.companyName || customer?.contactPerson || customer?.gst)
+  )
   const [saving, setSaving] = useState(false)
   const [closing, setClosing] = useState(false)
   const savingRef = useRef(false)
@@ -224,6 +234,7 @@ export default function CustomerModal({ customer, onClose, onSave }) {
     setSubmitted(true)
     const found = validateCustomerForm(form)
     if (Object.keys(found).length) {
+      if (BUSINESS_FIELDS.some(field => found[field])) setBusinessOpen(true)
       requestAnimationFrame(() => {
         dialogRef.current?.querySelector('[aria-invalid="true"]')?.focus()
       })
@@ -248,6 +259,7 @@ export default function CustomerModal({ customer, onClose, onSave }) {
     } catch (err) {
       const info = err && typeof err === 'object' ? err : { message: String(err) }
       if (info.field) {
+        if (BUSINESS_FIELDS.includes(info.field)) setBusinessOpen(true)
         setServerErrors({ [info.field]: info.message })
       } else {
         setServerErrors({ _general: info.message || 'Could not save customer. Please try again.' })
@@ -299,7 +311,7 @@ export default function CustomerModal({ customer, onClose, onSave }) {
           )}
 
           <Section icon={UserRound} title="Customer information"
-            subtitle="Basic contact details for this customer.">
+            subtitle="Contact details and how this customer travels.">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="sm:col-span-2">
                 <TextField
@@ -318,24 +330,41 @@ export default function CustomerModal({ customer, onClose, onSave }) {
                 value={form.altMobile} onChange={v => upd({ altMobile: v })} error={errors.altMobile}
                 onBlur={() => markTouched('altMobile')}
               />
-              <TextField
-                field="email" label="Email" type="email" icon={Mail}
-                value={form.email} onChange={v => upd({ email: v })} error={errors.email}
-                onBlur={() => markTouched('email')}
-              />
-              <div className="min-w-0">
-                <p className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5 uppercase tracking-wide">
-                  Customer Type
-                </p>
-                <SegmentedControl
-                  ariaLabel="Customer type"
-                  options={CUSTOMER_TYPES}
-                  value={form.type}
-                  onChange={value => upd({ type: value })}
-                  scroll
-                  className="w-full"
+              <div className="sm:col-span-2">
+                <TextField
+                  field="email" label="Email" type="email" icon={Mail}
+                  value={form.email} onChange={v => upd({ email: v })} error={errors.email}
+                  onBlur={() => markTouched('email')}
                 />
               </div>
+              <label
+                htmlFor="cus-isSelfDriving"
+                className={`sm:col-span-2 flex items-start gap-3 rounded-2xl border px-3.5 py-3 cursor-pointer transition-all duration-200 focus-within:border-[var(--ap-accent)] ${
+                  form.isSelfDriving
+                    ? 'border-[var(--ap-accent)] bg-[var(--ap-accent)]/[0.06] ring-2 ring-[var(--ap-accent)]/20'
+                    : 'border-[var(--ap-border)] bg-[var(--ap-surface-2)] hover:border-[var(--ap-accent)]/50 hover:bg-[var(--ap-surface)]'
+                }`}
+              >
+                <span className="w-8 h-8 rounded-xl bg-[var(--ap-surface)] text-[var(--ap-text-2)] flex items-center justify-center flex-shrink-0" aria-hidden="true">
+                  <CarFront size={15} strokeWidth={2} />
+                </span>
+                <input
+                  id="cus-isSelfDriving" name="isSelfDriving" type="checkbox"
+                  checked={!!form.isSelfDriving}
+                  onChange={e => upd({ isSelfDriving: e.target.checked })}
+                  aria-labelledby="cus-isSelfDriving-label"
+                  aria-describedby="cus-isSelfDriving-hint"
+                  className="ap-focus mt-[3px] h-[18px] w-[18px] flex-shrink-0 cursor-pointer rounded-[4px] accent-[var(--ap-accent)]"
+                />
+                <span className="min-w-0 flex-1">
+                  <span id="cus-isSelfDriving-label" className="block font-sf text-[13px] font-semibold leading-tight text-[var(--ap-text-1)]">
+                    Self-Driving
+                  </span>
+                  <span id="cus-isSelfDriving-hint" className="mt-1 block text-[11px] font-normal leading-snug text-[var(--ap-text-2)]">
+                    Customer will drive the vehicle themselves instead of using an assigned driver.
+                  </span>
+                </span>
+              </label>
             </div>
           </Section>
 
@@ -361,37 +390,53 @@ export default function CustomerModal({ customer, onClose, onSave }) {
             </div>
           </Section>
 
-          {isBusinessCustomer(form.type) && (
-            <Section icon={Building2} title="Corporate Details"
-              subtitle="Shown for corporate customers and travel agents.">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div className="sm:col-span-2">
-                  <TextField
-                    field="companyName" label="Company Name"
-                    value={form.companyName} onChange={v => upd({ companyName: v })} error={errors.companyName}
-                    onBlur={() => markTouched('companyName')}
-                  />
-                </div>
+          <Section icon={Building2} title="Business details"
+            subtitle="Optional — company, GST and billing information."
+            action={(
+              <button
+                type="button"
+                onClick={() => setBusinessOpen(o => !o)}
+                aria-expanded={businessOpen}
+                aria-controls="cus-business-fields"
+                className="ap-focus min-h-[32px] rounded-lg px-2 text-[11px] font-semibold text-[var(--ap-accent)] hover:bg-[var(--ap-surface-2)]"
+              >
+                {businessOpen ? 'Hide' : 'Add details'}
+              </button>
+            )}>
+            {/* Always mounted so hidden values still submit. The `hidden` utility
+                mirrors the attribute because Tailwind's `.grid` display rule
+                would otherwise win over the UA `[hidden]` styles. */}
+            <div
+              id="cus-business-fields"
+              hidden={!businessOpen}
+              className={`grid-cols-1 sm:grid-cols-2 gap-3.5 ${businessOpen ? 'grid' : 'hidden'}`}
+            >
+              <div className="sm:col-span-2">
                 <TextField
-                  field="contactPerson" label="Contact Person"
-                  value={form.contactPerson} onChange={v => upd({ contactPerson: v })} error={errors.contactPerson}
-                  onBlur={() => markTouched('contactPerson')}
+                  field="companyName" label="Company Name"
+                  value={form.companyName} onChange={v => upd({ companyName: v })} error={errors.companyName}
+                  onBlur={() => markTouched('companyName')}
                 />
-                <TextField
-                  field="gst" label="GST Number"
-                  value={form.gst} onChange={v => upd({ gst: v })} error={errors.gst}
-                  onBlur={() => markTouched('gst')}
-                />
-                <div className="sm:col-span-2">
-                  <TextField
-                    field="billingAddress" label="Billing Address"
-                    value={form.billingAddress} onChange={v => upd({ billingAddress: v })} error={errors.billingAddress}
-                    onBlur={() => markTouched('billingAddress')}
-                  />
-                </div>
               </div>
-            </Section>
-          )}
+              <TextField
+                field="contactPerson" label="Contact Person"
+                value={form.contactPerson} onChange={v => upd({ contactPerson: v })} error={errors.contactPerson}
+                onBlur={() => markTouched('contactPerson')}
+              />
+              <TextField
+                field="gst" label="GST Number"
+                value={form.gst} onChange={v => upd({ gst: v })} error={errors.gst}
+                onBlur={() => markTouched('gst')}
+              />
+              <div className="sm:col-span-2">
+                <TextField
+                  field="billingAddress" label="Billing Address"
+                  value={form.billingAddress} onChange={v => upd({ billingAddress: v })} error={errors.billingAddress}
+                  onBlur={() => markTouched('billingAddress')}
+                />
+              </div>
+            </div>
+          </Section>
 
           <Section icon={StickyNote} title="Customer Notes" subtitle="Optional details for the office and drivers.">
             <div>

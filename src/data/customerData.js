@@ -1,9 +1,9 @@
 // ─── Customer Data & Storage ──────────────────────────────────
 // Storage: Supabase `customers` table via customerRepository
 
-import { customerRepository } from '../repositories/customerRepository'
-import { withCache, cacheClear } from '../utils/dataCache'
-import { translateDbError } from './errorUtils'
+import { customerRepository } from '../repositories/customerRepository.js'
+import { withCache, cacheClear } from '../utils/dataCache.js'
+import { translateDbError } from './errorUtils.js'
 
 export const CUSTOMER_TYPES = [
   { key:'individual', label:'Individual',   badge:'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',       dot:'bg-blue-500'   },
@@ -30,25 +30,34 @@ export function normalizeCustomer(row = {}) {
     id:            row.id,
     customer_id:   row.customer_id ?? null,
     name:          row.name ?? '',
-    type:          row.type ?? 'individual',
+    type:          row.type ?? 'individual', // legacy-only column, no longer edited
     status:        row.status ?? 'active',
     mobile:        row.mobile ?? row.primary_mobile ?? '',
     altMobile:     row.altMobile ?? row.alternate_mobile ?? '',
     email:         row.email ?? '',
     city:          row.city ?? '',
     address:       row.address ?? '',
-    billingAddress:row.address ?? '',
+    billingAddress:row.billing_address ?? row.address ?? '',
+    state:         row.state ?? '',
     companyName:   row.companyName ?? row.company_name ?? '',
     contactPerson: row.contactPerson ?? row.contact_person ?? '',
     gst:           row.gst ?? row.gstin ?? '',
     notes:         row.notes ?? '',
+    emergencyName: row.emergency_name ?? '',
+    emergencyContact: row.emergency_contact ?? '',
     isVip:         row.is_vip ?? false,
     isFrequentTraveller: row.is_frequent_traveller ?? false,
     isBlacklisted: row.is_blacklisted ?? false,
+    // Null-safe for legacy DB rows, old caches and local-storage rows.
+    isSelfDriving: row.isSelfDriving ?? row.is_self_driving ?? false,
     createdAt:     row.createdAt ?? row.created_at ?? null,
     updatedAt:     row.updatedAt ?? row.updated_at ?? null,
   }
 }
+
+// Strict on purpose: only a real boolean true counts, so a stale cache string
+// ("true") or a number from an old import cannot light up the Self-Driving tag.
+export const isSelfDrivingCustomer = c => c?.isSelfDriving === true
 
 async function _loadCustomers() {
   try {
@@ -117,6 +126,7 @@ export async function upsertCustomerFromBooking({ name, mobile, address }) {
       contactPerson:  '',
       billingAddress: '',
       notes:          'Auto-created from booking.',
+      isSelfDriving:  false,
       createdAt:      now,
       updatedAt:      now,
     }

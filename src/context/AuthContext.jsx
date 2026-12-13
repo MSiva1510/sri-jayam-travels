@@ -11,7 +11,8 @@ import { withTimeout }               from '../utils/withTimeout'
 import { backgroundServiceManager }  from '../services/BackgroundServiceManager'
 import { setRememberMe }             from '../lib/authStorage'
 
-const AUTH_TIMEOUT_MS = 10_000
+const AUTH_TIMEOUT_MS = 20_000
+const PROFILE_RETRY_DELAY_MS = 800
 
 export const ROLE_LABELS = { admin:'Administrator', manager:'Manager', driver:'Driver' }
 
@@ -56,15 +57,22 @@ export function AuthProvider({ children }) {
 
   const loadProfileUser = useCallback(async (authUser) => {
     if (!authUser?.id) return { user: null, profile: null, timedOut: false }
-    const profile = await withTimeout(
-      authRepository.getProfile(authUser.id),
-      AUTH_TIMEOUT_MS,
-      '__timeout__'
-    )
-    if (profile === '__timeout__') {
+    let lastResult = null
+    for (let attempt = 0; attempt < 2; attempt++) {
+      lastResult = await withTimeout(
+        authRepository.getProfile(authUser.id),
+        AUTH_TIMEOUT_MS,
+        '__timeout__'
+      )
+      if (lastResult !== '__timeout__') break
+      if (attempt === 0) {
+        await new Promise(r => setTimeout(r, PROFILE_RETRY_DELAY_MS))
+      }
+    }
+    if (lastResult === '__timeout__') {
       return { user: null, profile: null, timedOut: true }
     }
-    return { user: profileToUser(authUser, profile), profile, timedOut: false }
+    return { user: profileToUser(authUser, lastResult), profile: lastResult, timedOut: false }
   }, [])
 
   const applySession = useCallback(async (session, { startSession = false } = {}) => {
@@ -141,30 +149,24 @@ export function AuthProvider({ children }) {
       // localStorage (remember me) or sessionStorage (this tab only).
       setRememberMe(remember)
       const { user: authUser } = await authRepository.signIn({ email, password })
-      const profile = await withTimeout(
-        authRepository.getProfile(authUser.id),
-        AUTH_TIMEOUT_MS,
-        '__timeout__'
-      )
-      if (profile === '__timeout__') {
+      const { user: sessionUser, timedOut } = await loadProfileUser(authUser)
+      if (timedOut) {
         setLoginError('Login is taking too long. Check your connection and try again.')
         setAuthLoading(false)
         return false
       }
-      if (!profile) {
+      if (!sessionUser) {
         await authRepository.signOut()
         setLoginError('User profile not found. Please contact Administrator.')
         setAuthLoading(false)
         return false
       }
-      if (profile.status !== 'active') {
+      if (sessionUser.status !== 'active') {
         await authRepository.signOut()
         setLoginError('Your account has been deactivated. Contact Administrator.')
         setAuthLoading(false)
         return false
       }
-      // Drivers are mobile-app only — no web attendance hooks.
-      const sessionUser = profileToUser(authUser, profile)
       setUser(sessionUser)
       // Start session tracking
       sessionManager.start(sessionUser)
@@ -172,7 +174,7 @@ export function AuthProvider({ children }) {
       backgroundServiceManager.startAll()
       // Audit log
       addAuditEvent('USER_LOGIN', {
-        description: `${profile.full_name} (${profile.role}) logged in`,
+        description: `${sessionUser.name} (${sessionUser.role}) logged in`,
         module: 'security', severity: 'info',
       })
       setAuthLoading(false)

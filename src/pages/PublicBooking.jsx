@@ -5,6 +5,8 @@ import {
 } from 'lucide-react'
 import supabase from '../lib/supabase'
 import LocationPicker from '../components/ui/LocationPicker'
+import BookingDateField from '../components/booking/BookingDateField'
+import BookingTimeField from '../components/booking/BookingTimeField'
 
 const TRIP_TYPES = [
   { key:'one_way',     label:'One Way',           icon:'🚗', desc:'Single destination' },
@@ -92,6 +94,7 @@ export default function PublicBooking() {
   const [sdEndTime,   setSdEndTime]   = useState('')
   const [sdDelivery,  setSdDelivery]  = useState('')
   const [sdReturn,    setSdReturn]    = useState('')
+  const [pickerOpen,  setPickerOpen]  = useState({})
   const [bookingRef,  setBookingRef]  = useState('')
   const goToType = () => {
     const e = {}
@@ -372,16 +375,37 @@ export default function PublicBooking() {
                       </div>
                       <div>
                         <Label>Licence Expiry</Label>
-                        <Inp type="date" value={sdDLExpiry} onChange={e => setSdDLExpiry(e.target.value)} />
+                        <BookingDateField
+                          id="pb-sdDLExpiry"
+                          value={sdDLExpiry}
+                          onChange={v => setSdDLExpiry(v)}
+                          ariaLabel="Licence expiry"
+                          open={pickerOpen.sdDLExpiry}
+                          onOpenChange={open => setPickerOpen({ ...pickerOpen, sdDLExpiry: open })}
+                        />
                       </div>
                       <div />
                       <div>
                         <Label>Start Time</Label>
-                        <Inp type="time" value={sdStartTime} onChange={e => setSdStartTime(e.target.value)} />
+                        <BookingTimeField
+                          id="pb-sdStartTime"
+                          value={sdStartTime}
+                          onChange={v => setSdStartTime(v)}
+                          ariaLabel="Start time"
+                          open={pickerOpen.sdStartTime}
+                          onOpenChange={open => setPickerOpen({ ...pickerOpen, sdStartTime: open })}
+                        />
                       </div>
                       <div>
                         <Label>End Time</Label>
-                        <Inp type="time" value={sdEndTime} onChange={e => setSdEndTime(e.target.value)} />
+                        <BookingTimeField
+                          id="pb-sdEndTime"
+                          value={sdEndTime}
+                          onChange={v => setSdEndTime(v)}
+                          ariaLabel="End time"
+                          open={pickerOpen.sdEndTime}
+                          onOpenChange={open => setPickerOpen({ ...pickerOpen, sdEndTime: open })}
+                        />
                       </div>
                       <div>
                         <Label>Vehicle Pickup Location</Label>
@@ -399,19 +423,48 @@ export default function PublicBooking() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <Label required>Travel Date</Label>
-                    <Inp type="date" min={today} value={date} onChange={e => setDate(e.target.value)} />
-                    {errors.date && <p className="text-xs text-red-500 mt-1">{errors.date}</p>}
+                    <BookingDateField
+                      id="pb-date"
+                      value={date}
+                      onChange={v => setDate(v)}
+                      min={today}
+                      required
+                      error={errors.date}
+                      errorId={errors.date ? 'pb-date-error' : undefined}
+                      ariaLabel="Travel date"
+                      open={pickerOpen.date}
+                      onOpenChange={open => setPickerOpen({ ...pickerOpen, date: open })}
+                    />
+                    {errors.date && <p id="pb-date-error" className="text-xs text-red-500 mt-1">{errors.date}</p>}
                   </div>
                   {tripType === 'round_trip' && (
                     <div>
                       <Label required>Return Date</Label>
-                      <Inp type="date" min={date || today} value={returnDate} onChange={e => setReturnDate(e.target.value)} />
-                      {errors.returnDate && <p className="text-xs text-red-500 mt-1">{errors.returnDate}</p>}
+                      <BookingDateField
+                        id="pb-returnDate"
+                        value={returnDate}
+                        onChange={v => setReturnDate(v)}
+                        min={date || today}
+                        required
+                        error={errors.returnDate}
+                        errorId={errors.returnDate ? 'pb-returnDate-error' : undefined}
+                        ariaLabel="Return date"
+                        open={pickerOpen.returnDate}
+                        onOpenChange={open => setPickerOpen({ ...pickerOpen, returnDate: open })}
+                      />
+                      {errors.returnDate && <p id="pb-returnDate-error" className="text-xs text-red-500 mt-1">{errors.returnDate}</p>}
                     </div>
                   )}
                   <div>
                     <Label>Pickup Time</Label>
-                    <Inp type="time" value={time} onChange={e => setTime(e.target.value)} />
+                    <BookingTimeField
+                      id="pb-time"
+                      value={time}
+                      onChange={v => setTime(v)}
+                      ariaLabel="Pickup time"
+                      open={pickerOpen.time}
+                      onOpenChange={open => setPickerOpen({ ...pickerOpen, time: open })}
+                    />
                   </div>
                 </div>
                 <div>

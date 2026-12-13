@@ -208,8 +208,12 @@ test('custom range filters KPIs and builds previous-period comparison', () => {
       expense({ id: 'e2', date: '2026-10-10', amount: 50 }),
     ],
     customers: [
-      { id: 'c1', createdAt: '2026-11-11T10:00:00Z' },
-      { id: 'c2', createdAt: '2026-10-05T10:00:00Z' },
+      { id: 'c1', createdAt: '2026-11-11T10:00:00Z', isSelfDriving: true },
+      { id: 'c2', createdAt: '2026-10-05T10:00:00Z', isSelfDriving: false },
+      // Legacy rows keep `type` but carry no Self-Driving value: they must not
+      // inflate the dashboard's self-driving count.
+      { id: 'c3', createdAt: '2026-10-06T10:00:00Z', type: 'corporate' },
+      { id: 'c4', createdAt: '2026-10-07T10:00:00Z', isSelfDriving: 'true' },
     ],
     period: 'custom',
     dateRange: { from: '2026-11-01', to: '2026-11-30' },
@@ -223,6 +227,9 @@ test('custom range filters KPIs and builds previous-period comparison', () => {
   assert.equal(data.totals.fare, 1500)
   assert.equal(data.totals.expenses, 100)
   assert.equal(data.customerCounts.newThisPeriod, 1)
+  assert.equal(data.customerCounts.selfDriving, 1, 'only isSelfDriving === true is counted')
+  assert.equal('corporate' in data.customerCounts, false, 'the corporate count was replaced')
+  assert.equal(data.customerCounts.total, 4)
   assert.equal(data.deltas.fare, 400) // 1500 vs 300 in previous equal-length range
   assert.ok(data.trend.data.length >= 1)
 })

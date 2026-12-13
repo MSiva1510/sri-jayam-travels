@@ -13,7 +13,7 @@ export const METRIC_TONES = {
 
 export default function MetricCard({
   label, value, sub, icon: Icon, tone = 'blue', trend, trendUp, trendGood,
-  onClick, className = '',
+  onClick, className = '', pressed, ariaLabel,
 }) {
   const chip = METRIC_TONES[tone] || METRIC_TONES.blue
   const interactive = typeof onClick === 'function'
@@ -25,7 +25,8 @@ export default function MetricCard({
     <Comp
       type={interactive ? 'button' : undefined}
       onClick={onClick}
-      aria-label={interactive ? `${label}: ${value}${sub ? `, ${sub}` : ''}` : undefined}
+      aria-label={interactive ? (ariaLabel || `${label}: ${value}${sub ? `, ${sub}` : ''}`) : undefined}
+      aria-pressed={interactive && pressed !== undefined ? !!pressed : undefined}
       className={`ap-surface ap-focus text-left w-full min-w-0 overflow-hidden p-4 transition-transform duration-150 ${interactive ? 'ios-press cursor-pointer' : ''} ${className}`}
     >
       <div className="flex items-start justify-between gap-2 mb-3">

@@ -12,11 +12,11 @@
 
 The Customer Management module is the central customer directory for Sri Jayam Travels. It allows admin and manager users to:
 
-- Add new customers (individual, corporate, or travel agent)
+- Add new customers (self-driving or regular)
 - Edit existing customer details
 - Delete customers (admin only)
 - Flag customers as VIP, Frequent Traveller, or Blacklisted
-- Filter customers by type, flag, or name
+- Filter customers by driving type, flag, or name
 - Search customers by mobile number
 - Pre-fill customer data when creating trips
 
@@ -80,14 +80,15 @@ Driver role sees a stub page: *"Customer management is not available for drivers
 | Error Message | "Please enter a valid email address" |
 | Database | Stored as `email` |
 
-### 3.5 Customer Type (`type`)
+### 3.5 Self-Driving (`isSelfDriving`)
 | Property | Value |
 |----------|-------|
-| Required | Yes (dropdown) |
-| Options | Individual, Corporate, Travel Agent |
-| Default | Individual |
-| Database | Stored as `type` (corporate/agent stored as `agency` internally) |
-| Corporate fields | When Corporate or Agent selected, shows Company Name, Contact Person, GST Number, Billing Address |
+| Required | No (checkbox, off by default) |
+| Label | "Self-Driving" |
+| Meaning | Ticked when the customer drives their own vehicle; unticked is a regular customer |
+| Database | Stored as `is_self_driving` — `BOOLEAN NOT NULL DEFAULT false` |
+| View shape | `isSelfDriving` — null-safe; anything other than a real `true` reads as false |
+| Legacy | The old `type` column (`individual`/`corporate`/`agent`) is retained on existing rows but is no longer shown or edited |
 
 ### 3.6 Address (`address`)
 | Property | Value |
@@ -123,7 +124,7 @@ Driver role sees a stub page: *"Customer management is not available for drivers
 ### 3.9 Company Name (`companyName`)
 | Property | Value |
 |----------|-------|
-| Required | No (only when Corporate/Agent type) |
+| Required | No |
 | Max Length | 60 characters |
 | Pattern | `^[a-zA-Z0-9\s\-'.&()]*$` |
 | Placeholder | "Registered company name (optional)" |
@@ -133,7 +134,7 @@ Driver role sees a stub page: *"Customer management is not available for drivers
 ### 3.10 Contact Person (`contactPerson`)
 | Property | Value |
 |----------|-------|
-| Required | No (only when Corporate/Agent type) |
+| Required | No |
 | Max Length | 50 characters |
 | Pattern | `^[a-zA-Z\s\-'.]*$` |
 | Placeholder | "Primary contact name (optional)" |
@@ -143,7 +144,7 @@ Driver role sees a stub page: *"Customer management is not available for drivers
 ### 3.11 GST Number (`gst`)
 | Property | Value |
 |----------|-------|
-| Required | No (only when Corporate/Agent type) |
+| Required | No |
 | Length | Exactly 15 characters (if provided) |
 | Pattern | `^[0-9A-Z]*$` (uppercase alphanumeric only) |
 | Placeholder | "GSTIN - 15 characters (optional)" |
@@ -154,12 +155,14 @@ Driver role sees a stub page: *"Customer management is not available for drivers
 ### 3.12 Billing Address (`billingAddress`)
 | Property | Value |
 |----------|-------|
-| Required | No (only when Corporate/Agent type) |
+| Required | No |
 | Max Length | 120 characters |
 | Pattern | `^[a-zA-Z0-9\s\-',./]*$` |
 | Placeholder | "GST billing address (optional)" |
 | Error Message | "Address contains invalid characters" |
 | Database | Stored as `billingAddress` |
+
+Business details (Company Name, Contact Person, GST, Billing Address) are optional for every customer and appear in the profile whenever at least one of them is filled in. Blank fields are simply hidden.
 
 ### 3.13 Notes (`notes`)
 | Property | Value |
@@ -202,7 +205,7 @@ Driver role sees a stub page: *"Customer management is not available for drivers
 | Auto Flag | Criteria |
 |-----------|----------|
 | Auto-Frequent | 5+ completed trips |
-| Auto-VIP | ₹10,000+ lifetime revenue OR frequent + corporate/agent |
+| Auto-VIP | ₹10,000+ lifetime revenue |
 
 Manual flags always override auto flags. Blacklisted is manual-only (never auto-set).
 
@@ -260,7 +263,7 @@ User clicks Save
 | `id` | UUID | NO | Primary key |
 | `customer_id` | TEXT | YES | Human-readable ID (CUS-XXXXXX) |
 | `name` | TEXT | NO | Customer name |
-| `type` | TEXT | NO | individual/corporate/agent |
+| `type` | TEXT | NO | Legacy only — individual/corporate/agent, not edited in the form |
 | `status` | TEXT | NO | active/inactive |
 | `primary_mobile` | TEXT | YES | Primary phone number |
 | `mobile` | TEXT | YES | Mobile (alias) |
@@ -269,13 +272,14 @@ User clicks Save
 | `city` | TEXT | YES | City |
 | `state` | TEXT | YES | State |
 | `address` | TEXT | YES | Street address |
-| `company_name` | TEXT | YES | Company (corporate/agent) |
+| `company_name` | TEXT | YES | Company / business name |
 | `contact_person` | TEXT | YES | Contact person |
 | `gstin` | TEXT | YES | GST number |
 | `notes` | TEXT | YES | Free-text notes |
 | `is_vip` | BOOLEAN | NO (default false) | VIP flag |
 | `is_frequent_traveller` | BOOLEAN | NO (default false) | Frequent flag |
 | `is_blacklisted` | BOOLEAN | NO (default false) | Blacklist flag |
+| `is_self_driving` | BOOLEAN | NO (default false) | Self-driving customer (drives own vehicle) |
 | `is_active` | BOOLEAN | NO | Active status |
 | `created_at` | TIMESTAMPTZ | NO | Creation timestamp |
 | `updated_at` | TIMESTAMPTZ | NO | Last update timestamp |
@@ -293,9 +297,8 @@ function computeAutoFlags(customer, bookings) {
   // Auto-Frequent: 5+ completed trips
   const autoFrequent = stats.completedTrips >= 5;
   
-  // Auto-VIP: ₹10,000+ revenue OR frequent + corporate/agent
-  const autoVip = stats.totalRevenue >= 10000 || 
-                  (autoFrequent && (customer.type === 'corporate' || customer.type === 'agent'));
+  // Auto-VIP: ₹10,000+ revenue
+  const autoVip = stats.totalRevenue >= 10000;
   
   return { autoIsFrequentTraveller: autoFrequent, autoIsVip: autoVip, reasons: [...] };
 }
@@ -309,17 +312,22 @@ function computeAutoFlags(customer, bookings) {
 
 | Card | Label | Icon | Color | Filter Action |
 |------|-------|------|-------|---------------|
-| 1 | Total | 👤 | Gray | Filter: all |
-| 2 | Individual | 👤 | Blue | Filter: individual |
-| 3 | Corporate | 🏢 | Violet | Filter: corporate |
+| 1 | Total | 👥 | Gray | Filter: all |
+| 2 | Self-Driving | 🚗 | Teal | Filter: self (driving) |
+| 3 | Regular | 👤 | Blue | Filter: regular (driving) |
 | 4 | VIP | ⭐ | Amber | Filter: vip (flag) |
-| 5 | Frequent | 🔁 | Blue | Filter: frequent (flag) |
+| 5 | Frequent | 🔁 | Violet | Filter: frequent (flag) |
 | 6 | New This Month | 📅 | Green | Filter: new this month (date) |
 
+**Labels vs accessible names:** the visible labels stay short (`Total`, `Regular`) because the cards sit six-across on desktop; the full names (`Total Customers`, `Regular Customers`) are used in the dropdown and the `aria-label`. `Self-Driving` and `Regular` are a binary pair: `self + regular = total` always.
+
 **Cross-filter behavior:**
-- Clicking VIP/Frequent → Type filter resets to "All", New This Month resets to off
-- Clicking Individual/Corporate/Total → Flag filter resets to "All", New This Month resets to off
-- Clicking New This Month → Type and Flag filters reset to "All"
+- Clicking a driving card (Self-Driving / Regular) → Flag resets to "All", New This Month resets to off, Sort = Name
+- Clicking the already-active driving card → driving filter returns to "All"
+- Clicking VIP / Frequent → driving filter resets to "All", New This Month resets to off; clicking the active flag again clears it
+- Clicking Total → driving, flag and New This Month all reset, Sort = Name
+- Clicking New This Month → driving and flag reset to "All", Sort = Recent
+- Every KPI click returns to page 1; counts show `—` and cards are inert while the directory is loading or failed
 
 ---
 
@@ -327,15 +335,18 @@ function computeAutoFlags(customer, bookings) {
 
 | Filter | Type | Options |
 |--------|------|---------|
-| Type | Dropdown | All Types, Individual, Corporate |
+| Driving | Dropdown | All Customers, Self-Driving, Regular Customers |
 | Flag | Dropdown | All Flags, VIP, Frequent, Listed |
 | Sort | Dropdown | Name, City, Recent |
-| New This Month | Toggle chip | On/Off (sets sort to Recent) |
+| New This Month | KPI card toggle | On/Off (sets sort to Recent) |
 
 **Mutual exclusivity:**
-- Flag/VIP click → Type = All, New This Month = off
-- Type/Individual click → Flag = All, New This Month = off
-- New This Month click → Type = All, Flag = All, Sort = Recent
+- Driving / Self-Driving / Regular → Flag = All, New This Month = off
+- Flag/VIP click → Driving = All, New This Month = off
+- New This Month click → Driving = All, Flag = All, Sort = Recent
+- Total KPI click → Driving = All, Flag = All, New This Month = off, Sort = Name
+
+The driving dropdown is the leftmost filter so it reads in the same order as the KPI row: **Driving → Flags → Sort**.
 
 ---
 
@@ -426,6 +437,6 @@ Relevant test categories:
 
 ---
 
-**Last Updated:** November 2026  
-**Version:** 1.0.0  
+**Last Updated:** December 2026
+**Version:** 1.1.0
 **Status:** Production Ready

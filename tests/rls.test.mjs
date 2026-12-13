@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 
 const MIGRATION = new URL('../supabase/migrations/20260915_security_hardening.sql', import.meta.url)
+const MIGRATION_RLS = new URL('../supabase/migrations/20261213_customer_rls_policies.sql', import.meta.url)
 
 const ADMIN   = '00000000-0000-0000-0000-000000000001'
 const MANAGER = '00000000-0000-0000-0000-000000000002'
@@ -60,6 +61,7 @@ before(async () => {
   db = new PGlite()
   await db.exec(SETUP)
   await db.exec(readFileSync(MIGRATION, 'utf8'))
+  await db.exec(readFileSync(MIGRATION_RLS, 'utf8'))
 })
 after(() => db.close())
 
@@ -91,6 +93,14 @@ test('driver: own profile only, no settings, cannot escalate', async () => {
   await as('authenticated', DRIVER, `INSERT INTO public.audit_logs(action) VALUES ('driver_event')`)
   assert.equal((await as('authenticated', DRIVER, 'SELECT count(*)::int AS n FROM public.audit_logs')).rows[0].n, 0, 'logs are write-only for drivers')
   assert.equal((await as('authenticated', DRIVER, 'SELECT count(*)::int AS n FROM public.bookings')).rows[0].n, 1, 'operational tables readable')
+  // Driver must not access customers at all
+  const drvSel = await as('authenticated', DRIVER, `SELECT count(*)::int AS n FROM public.customers`)
+  assert.equal(drvSel.rows[0].n, 0, 'driver SELECT customers must return 0 rows')
+  await denied('authenticated', DRIVER, `INSERT INTO public.customers(customer_id, name, primary_mobile) VALUES ('C9','Driver Cust','1234567890')`)
+  const drvUpd = await as('authenticated', DRIVER, `UPDATE public.customers SET name = 'Hacked' WHERE customer_id = 'C1'`)
+  assert.equal(drvUpd.affectedRows, 0, 'driver UPDATE customers must affect 0 rows')
+  const drvDel = await as('authenticated', DRIVER, `DELETE FROM public.customers WHERE customer_id = 'C1'`)
+  assert.equal(drvDel.affectedRows, 0, 'driver DELETE customers must affect 0 rows')
 })
 
 test('manager: reads everything, cannot write settings or escalate', async () => {
@@ -99,6 +109,15 @@ test('manager: reads everything, cannot write settings or escalate', async () =>
   const upd = await as('authenticated', MANAGER, `UPDATE public.settings SET setting_value = 'pwn'`)
   assert.equal(upd.affectedRows, 0)
   await denied('authenticated', MANAGER, `UPDATE public.profiles SET role = 'admin' WHERE id = auth.uid()`)
+  // Manager can read and write customers, but cannot delete
+  assert.equal((await as('authenticated', MANAGER, 'SELECT count(*)::int AS n FROM public.customers')).rows[0].n, 1)
+  await as('authenticated', MANAGER, `INSERT INTO public.customers(customer_id, name, primary_mobile) VALUES ('C9','Manager Cust','1234567890')`)
+  assert.equal((await as('authenticated', MANAGER, 'SELECT count(*)::int AS n FROM public.customers')).rows[0].n, 2)
+  await as('authenticated', MANAGER, `UPDATE public.customers SET name = 'Updated Cust' WHERE customer_id = 'C1'`)
+  const mgrDel = await as('authenticated', MANAGER, `DELETE FROM public.customers WHERE customer_id = 'C9'`)
+  assert.equal(mgrDel.affectedRows, 0, 'manager DELETE customers must affect 0 rows')
+  const mgrDel2 = await as('authenticated', MANAGER, `DELETE FROM public.customers WHERE customer_id = 'C1'`)
+  assert.equal(mgrDel2.affectedRows, 0, 'manager DELETE customers must affect 0 rows')
 })
 
 test('admin: full control', async () => {
@@ -107,6 +126,9 @@ test('admin: full control', async () => {
   await as('authenticated', ADMIN, `UPDATE public.profiles SET role = 'driver' WHERE id = '${NEW}'`)
   await as('authenticated', ADMIN, `UPDATE public.settings SET setting_value = 'changed'`)
   assert.equal((await as('authenticated', ADMIN, 'SELECT count(*)::int AS n FROM public.audit_logs')).rows[0].n, 1)
+  // Admin can delete customers
+  await as('authenticated', ADMIN, `DELETE FROM public.customers WHERE customer_id = 'C1'`)
+  assert.equal((await as('authenticated', ADMIN, 'SELECT count(*)::int AS n FROM public.customers')).rows[0].n, 1, 'admin deleted a customer')
 })
 
 test('deactivated user sees nothing', async () => {

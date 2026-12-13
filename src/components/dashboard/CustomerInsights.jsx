@@ -1,4 +1,4 @@
-import { ArrowUpRight, Users, CheckCircle, Building2, UserPlus } from 'lucide-react'
+import { ArrowUpRight, Users, CheckCircle, CarFront, UserPlus } from 'lucide-react'
 import Surface from '../ui/Surface'
 import SectionHeader from '../ui/SectionHeader'
 import MiniStat from './MiniStat'
@@ -28,7 +28,7 @@ export default function CustomerInsights({ counts, periodTagCap, unavailable, on
       <div className="mt-4 grid grid-cols-2 gap-2.5">
         <MiniStat icon={Users} tone="blue" value={counts.total} label="Total customers" onClick={onViewCustomers} />
         <MiniStat icon={CheckCircle} tone="green" value={counts.active} label="Active" onClick={onViewCustomers} />
-        <MiniStat icon={Building2} tone="violet" value={counts.corporate} label="Corporate / agent" onClick={onViewCustomers} />
+        <MiniStat icon={CarFront} tone="teal" value={counts.selfDriving} label="Self-driving" onClick={onViewCustomers} />
         <MiniStat icon={UserPlus} tone="teal" value={counts.newThisPeriod} label={`New ${periodTagCap}`} onClick={onViewCustomers} />
       </div>
     </Surface>

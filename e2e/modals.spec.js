@@ -58,9 +58,28 @@ test('customer modal: desktop layout, sections, validation and save payload', as
 
   await dialog.locator('#cus-name').fill('Test Customer')
   await dialog.locator('#cus-mobile').fill('9876543210')
-  await dialog.getByRole('radio', { name: 'Corporate' }).click()
-  await expect(dialog.getByText('Corporate Details')).toBeVisible()
+
+  // Customer type is no longer a form field; only the legacy DB column remains.
+  for (const label of ['Individual', 'Corporate', 'Travel Agent']) {
+    await expect(dialog.getByRole('radio', { name: label })).toHaveCount(0)
+  }
+
+  // Business details are progressive disclosure: hidden, then opened on demand.
+  await expect(dialog.locator('#cus-companyName')).toBeHidden()
+  await dialog.getByRole('button', { name: 'Add details' }).click()
+  await expect(dialog.getByRole('heading', { name: 'Business details', exact: true })).toBeVisible()
+  await expect(dialog.locator('#cus-companyName')).toBeVisible()
   await dialog.locator('#cus-companyName').fill('Bright Travels LLP')
+  await dialog.locator('#cus-gst').fill('33AABCA1234A1Z5')
+
+  // Self-driving is an optional boolean with an explanatory hint.
+  const selfDriving = dialog.getByRole('checkbox', { name: 'Self-Driving' })
+  await expect(selfDriving).not.toBeChecked()
+  await selfDriving.check()
+  await expect(selfDriving).toBeChecked()
+  await expect(dialog.getByText(
+    'Customer will drive the vehicle themselves instead of using an assigned driver.'
+  )).toBeVisible()
 
   page.once('dialog', confirmation => confirmation.accept())
   await dialog.locator('label').filter({ hasText: 'Blacklisted' }).click()
@@ -73,8 +92,10 @@ test('customer modal: desktop layout, sections, validation and save payload', as
   expect(payload).toMatchObject({
     name: 'Test Customer',
     mobile: '9876543210',
-    type: 'corporate',
+    type: 'individual',
     companyName: 'Bright Travels LLP',
+    gst: '33AABCA1234A1Z5',
+    isSelfDriving: true,
     isBlacklisted: true,
   })
   expect(payload.id).toMatch(/^CUS-/)
@@ -99,6 +120,20 @@ test('customer modal: mobile full-screen sheet, dark theme and Escape close', as
   )
   expect(surface).toBe('#121a26')
 
+  // The self-driving row stays reachable and readable on a phone without
+  // widening the page.
+  const selfDriving = dialog.getByRole('checkbox', { name: 'Self-Driving' })
+  await selfDriving.scrollIntoViewIfNeeded()
+  await expect(selfDriving).toBeVisible()
+  await expect(dialog.getByText(
+    'Customer will drive the vehicle themselves instead of using an assigned driver.'
+  )).toBeVisible()
+
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+  )
+  expect(overflow).toBeLessThanOrEqual(0)
+
   await page.keyboard.press('Escape')
   await waitForClose(page)
   await expect(dialog).toHaveCount(0)
@@ -111,7 +146,23 @@ test('customer modal: edit flow keeps the existing customer id', async ({ page }
   await expect(dialog).toBeVisible()
   expectHorizontallyCentered(page, await dialog.boundingBox())
   await expect(dialog.locator('#cus-name')).toHaveValue('Asha Traders')
-  await expect(dialog.getByRole('radio', { name: 'Corporate' })).toHaveAttribute('aria-checked', 'true')
+
+  // Legacy corporate row: no type selector, and the business block is already
+  // open and prefilled so nothing is hidden from the editor.
+  for (const label of ['Individual', 'Corporate', 'Travel Agent']) {
+    await expect(dialog.getByRole('radio', { name: label })).toHaveCount(0)
+  }
+  const businessToggle = dialog.getByRole('button', { name: 'Hide' })
+  await expect(businessToggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(dialog.locator('#cus-companyName')).toBeVisible()
+  await expect(dialog.locator('#cus-companyName')).toHaveValue('Asha Traders Pvt Ltd')
+  await expect(dialog.locator('#cus-contactPerson')).toHaveValue('R Asha')
+  await expect(dialog.locator('#cus-gst')).toHaveValue('33AABCA1234A1Z5')
+
+  // Self-driving is additive: it must not disturb the legacy `type` value.
+  const selfDriving = dialog.getByRole('checkbox', { name: 'Self-Driving' })
+  await expect(selfDriving).not.toBeChecked()
+  await selfDriving.check()
 
   await dialog.locator('#cus-city').fill('Coimbatore')
   await dialog.getByRole('button', { name: 'Update Customer' }).click()
@@ -119,7 +170,14 @@ test('customer modal: edit flow keeps the existing customer id', async ({ page }
   await waitForClose(page)
 
   const payload = await getSave(page)
-  expect(payload).toMatchObject({ id: 'CUS-1001', name: 'Asha Traders', city: 'Coimbatore' })
+  expect(payload).toMatchObject({
+    id: 'CUS-1001',
+    name: 'Asha Traders',
+    city: 'Coimbatore',
+    type: 'corporate',
+    companyName: 'Asha Traders Pvt Ltd',
+    isSelfDriving: true,
+  })
 })
 
 test('expense modal: desktop layout, categories, dropdowns, receipt and save payload', async ({ page }) => {

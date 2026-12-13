@@ -3,7 +3,7 @@ import { createContext, useContext, useState, useEffect } from 'react'
 
 const THEME_KEY = 'sjt-theme'
 
-const AppContext = createContext(null)
+export const AppContext = createContext(null)
 
 export function AppProvider({ children }) {
   // ── Theme mode: 'light' | 'dark' | 'system' (persisted) ──────

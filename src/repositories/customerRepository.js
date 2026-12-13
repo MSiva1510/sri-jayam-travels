@@ -3,15 +3,36 @@
 // Handles customer data operations with Supabase and localStorage
 // ─────────────────────────────────────────────────────────────────────
 
-import { BaseRepository } from './baseRepository'
-import supabase from '../lib/supabase'
-import { getDatabaseProvider, DATABASE_PROVIDERS } from '../config/database'
-import { dataService } from '../services/dataService'
+import { BaseRepository } from './baseRepository.js'
+import supabase from '../lib/supabase.js'
+import { getDatabaseProvider, DATABASE_PROVIDERS } from '../config/database.js'
+import { dataService } from '../services/dataService.js'
+import { isMissingColumnError } from '../utils/vehicleUtils.js'
+import { AppError } from '../data/errorUtils.js'
 
 const CUSTOMERS_STORAGE_KEY = 'sjt_customers'
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const SELF_DRIVING_COLUMN = 'is_self_driving'
+const SELF_DRIVING_MIGRATION = 'supabase/migrations/20261203_customer_self_driving.sql'
+const CONTACT_COLUMNS = ['state', 'billing_address', 'emergency_name', 'emergency_contact']
+const CONTACT_MIGRATION = 'supabase/migrations/20261213_customer_contact_fields.sql'
+const WRITE_COLUMNS = [SELF_DRIVING_COLUMN, ...CONTACT_COLUMNS]
+const MISSING_COLUMN_WARNING = `[customerRepository] customers.${WRITE_COLUMNS.join(', ')} are missing; retrying with the legacy columns. Apply ${SELF_DRIVING_MIGRATION} and ${CONTACT_MIGRATION}.`
+const SELF_DRIVING_MIGRATION_MESSAGE = `The Self-Driving upgrade has not been applied to this database. Apply ${SELF_DRIVING_MIGRATION} and try again.`
 
-function toDbCustomer(data = {}) {
+// Every customer read (Customers, Dashboard, Documents, Invoices, Reports,
+// GlobalSearch, booking autocomplete) shares these lists. LEGACY is the
+// pre-20261203 shape so reads keep working before those migrations are applied.
+export const LEGACY_CUSTOMER_SELECT_COLUMNS = 'id, customer_id, name, type, status, primary_mobile, alternate_mobile, email, city, address, company_name, contact_person, gstin, notes, is_active, is_vip, is_frequent_traveller, is_blacklisted, created_at, updated_at'
+export const CUSTOMER_SELECT_COLUMNS = LEGACY_CUSTOMER_SELECT_COLUMNS.replace(
+  ', created_at,',
+  `, ${SELF_DRIVING_COLUMN}, ${CONTACT_COLUMNS.join(', ')}, created_at,`
+)
+
+export function toDbCustomer(data = {}) {
+  // Only a real boolean may reach the NOT NULL column: `null`, a stale string
+  // or a number is omitted so partial updates never clear the flag.
+  const selfDriving = data[SELF_DRIVING_COLUMN] ?? data.isSelfDriving
   const payload = {
     customer_id: data.customer_id || (!UUID_RE.test(String(data.id || '')) ? data.id : undefined),
     name: data.name,
@@ -22,17 +43,62 @@ function toDbCustomer(data = {}) {
     alternate_mobile: data.alternate_mobile ?? data.altMobile,
     email: data.email,
     city: data.city,
-    address: data.address ?? data.billingAddress,
+    address: data.address,
+    billing_address: data.billingAddress,
+    state: data.state,
     company_name: data.company_name ?? data.companyName,
     contact_person: data.contact_person ?? data.contactPerson,
     gstin: data.gstin ?? data.gst,
     notes: data.notes,
+    emergency_name: data.emergencyName,
+    emergency_contact: data.emergencyContact,
     is_vip: data.isVip,
     is_frequent_traveller: data.isFrequentTraveller,
     is_blacklisted: data.isBlacklisted,
     is_active: data.is_active ?? (data.status ? data.status !== 'inactive' : undefined),
+    // `typeof` keeps an explicit false (the DB default) while leaving anything
+    // else out of the payload so partial updates never clear unrelated columns.
+    is_self_driving: typeof selfDriving === 'boolean' ? selfDriving : undefined,
   }
   return Object.fromEntries(Object.entries(payload).filter(([, value]) => value !== undefined))
+}
+
+// Pure payload builders so the create/update invariants stay unit-testable
+// without a Supabase client. `type` is legacy and NOT NULL on the table.
+export function buildCreatePayload(data = {}) {
+  const payload = toDbCustomer(data)
+  payload.type = payload.type || 'individual'
+  return payload
+}
+
+export function buildUpdatePayload(data = {}) {
+  const payload = toDbCustomer(data)
+  // `type` is NOT NULL and legacy rows hold corporate/agency. Omitting it
+  // keeps those values byte-identical on edit.
+  delete payload.type
+  return payload
+}
+
+// Drop the write columns added by recent migrations so a write can still
+// succeed on a database where they have not been applied yet.
+//   * is_self_driving (NOT NULL DEFAULT false): losing an explicit `true` is
+//     data loss → caller must throw selfDrivingMigrationError() before this.
+//   * state / billing_address / emergency_name / emergency_contact (all
+//     nullable text): losing them is lossless (NULL default), safe to drop.
+function withoutWriteColumns(payload = {}) {
+  const next = { ...payload }
+  WRITE_COLUMNS.forEach(col => delete next[col])
+  return next
+}
+
+// Retrying without the column is lossless for `false` (the DB default) but
+// silently discards an explicit `true`, so that case must fail loudly instead.
+function selfDrivingMigrationError() {
+  return new AppError({
+    message: SELF_DRIVING_MIGRATION_MESSAGE,
+    code: 'MIGRATION_REQUIRED',
+    suggestion: `Apply ${SELF_DRIVING_MIGRATION} in the Supabase SQL editor, then save the customer again.`,
+  })
 }
 
 /**
@@ -223,6 +289,9 @@ export class CustomerRepository extends BaseRepository {
     const items = dataService.get(CUSTOMERS_STORAGE_KEY, [])
     const customer = {
       ...data,
+      // Mirrors the Supabase insert: `type` is legacy-only but NOT NULL there,
+      // so local rows default the same way while keeping an explicit value.
+      type: data.type || 'individual',
       id: data.id || `CUS-${Date.now().toString().slice(-6)}`,
       created_at: data.created_at || new Date().toISOString(),
       updated_at: new Date().toISOString(),
@@ -238,9 +307,12 @@ export class CustomerRepository extends BaseRepository {
     if (index === -1) {
       return Promise.reject(new Error(`Customer ${id} not found`))
     }
+    // `type` is legacy-only: the patch never rewrites it, matching the Supabase
+    // update path, and the merged row keeps whatever it already stored.
+    const { type, ...patch } = data
     const updated = {
       ...items[index],
-      ...data,
+      ...patch,
       updated_at: new Date().toISOString(),
     }
     items[index] = updated
@@ -277,10 +349,17 @@ export class CustomerRepository extends BaseRepository {
 
   async _getAllFromSupabase() {
     try {
-      const { data, error } = await supabase
+      const load = columns => supabase
         .from('customers')
-        .select('id, customer_id, name, type, status, primary_mobile, alternate_mobile, email, city, address, company_name, contact_person, gstin, notes, is_active, is_vip, is_frequent_traveller, is_blacklisted, created_at, updated_at')
+        .select(columns)
         .order('created_at', { ascending: false })
+
+      let result = await load(CUSTOMER_SELECT_COLUMNS)
+      if (isMissingColumnError(result.error)) {
+        console.warn(MISSING_COLUMN_WARNING)
+        result = await load(LEGACY_CUSTOMER_SELECT_COLUMNS)
+      }
+      const { data, error } = result
 
       if (error) throw error
       return data || []
@@ -292,11 +371,19 @@ export class CustomerRepository extends BaseRepository {
 
   async _getByIdFromSupabase(id) {
     try {
-      const { data, error } = await supabase
+      const matchColumn = UUID_RE.test(String(id)) ? 'id' : 'customer_id'
+      const load = columns => supabase
         .from('customers')
-        .select('id, customer_id, name, type, status, primary_mobile, alternate_mobile, email, city, address, company_name, contact_person, gstin, notes, is_active, is_vip, is_frequent_traveller, is_blacklisted, created_at, updated_at')
-        .eq(UUID_RE.test(String(id)) ? 'id' : 'customer_id', id)
+        .select(columns)
+        .eq(matchColumn, id)
         .single()
+
+      let result = await load(CUSTOMER_SELECT_COLUMNS)
+      if (isMissingColumnError(result.error)) {
+        console.warn(MISSING_COLUMN_WARNING)
+        result = await load(LEGACY_CUSTOMER_SELECT_COLUMNS)
+      }
+      const { data, error } = result
 
       if (error && error.code === 'PGRST116') {
         return null
@@ -312,18 +399,30 @@ export class CustomerRepository extends BaseRepository {
 
   async _createInSupabase(data) {
     try {
+      // `type` is NOT NULL even though the selector is gone from the UI; seed
+      // the legacy value instead of letting the insert fail.
+      const payload = buildCreatePayload(data)
+
       const customer = {
-        ...toDbCustomer(data),
+        ...payload,
         customer_id: data.customer_id || (!UUID_RE.test(String(data.id || '')) ? data.id : null) || `CUS-${Date.now().toString().slice(-6)}`,
         created_at: data.created_at || new Date().toISOString(),
         updated_at: new Date().toISOString(),
       }
 
-      const { data: created, error } = await supabase
+      const insert = row => supabase
         .from('customers')
-        .insert([customer])
+        .insert([row])
         .select()
         .single()
+
+      let result = await insert(customer)
+      if (isMissingColumnError(result.error)) {
+        if (customer[SELF_DRIVING_COLUMN] === true) throw selfDrivingMigrationError()
+        console.warn(MISSING_COLUMN_WARNING)
+        result = await insert(withoutWriteColumns(customer))
+      }
+      const { data: created, error } = result
 
       if (error) throw error
       return created
@@ -335,15 +434,25 @@ export class CustomerRepository extends BaseRepository {
 
   async _updateInSupabase(id, data) {
     try {
-      const { data: updated, error } = await supabase
+      const changes = {
+        ...buildUpdatePayload(data),
+        updated_at: new Date().toISOString(),
+      }
+
+      const update = payload => supabase
         .from('customers')
-        .update({
-          ...toDbCustomer(data),
-          updated_at: new Date().toISOString(),
-        })
+        .update(payload)
         .eq(UUID_RE.test(String(id)) ? 'id' : 'customer_id', id)
         .select()
         .single()
+
+      let result = await update(changes)
+      if (isMissingColumnError(result.error)) {
+        if (changes[SELF_DRIVING_COLUMN] === true) throw selfDrivingMigrationError()
+        console.warn(MISSING_COLUMN_WARNING)
+        result = await update(withoutWriteColumns(changes))
+      }
+      const { data: updated, error } = result
 
       if (error) throw error
       return updated

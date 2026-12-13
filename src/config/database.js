@@ -1,4 +1,4 @@
-import { isSupabaseConfigured } from '../lib/supabase'
+import { isSupabaseConfigured } from '../lib/supabase.js'
 
 export const DATABASE_PROVIDERS = {
   SUPABASE: 'supabase',

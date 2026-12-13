@@ -18,6 +18,8 @@ import Callout from '../components/ui/Callout'
 import { fieldCls } from '../components/ui/Field'
 import { validateField, sanitizeInput } from '../utils/formValidation'
 import { useAuth } from '../context/AuthContext'
+import BookingDateField from '../components/booking/BookingDateField'
+import BookingTimeField from '../components/booking/BookingTimeField'
 
 // ─────────────────────────────────────────────────────────────
 //  Shared field primitives
@@ -122,6 +124,7 @@ function OneWayFields({ data, set }) {
 }
 
 function RoundTripFields({ data, set }) {
+  const [openPicker, setOpenPicker] = useState(null)
   return (
     <FieldGroup title="Route & Return" icon={RotateCcw}>
       <Grid2>
@@ -137,11 +140,27 @@ function RoundTripFields({ data, set }) {
       <Grid2>
         <div>
           <Label required>Return Date</Label>
-          <Input type="date" value={data.returnDate} onChange={e => set({ ...data, returnDate: e.target.value })} required />
+          <BookingDateField
+            id="rt-returnDate"
+            value={data.returnDate}
+            onChange={v => set({ ...data, returnDate: v })}
+            required
+            ariaLabel="Return date"
+            open={openPicker === 'returnDate'}
+            onOpenChange={open => setOpenPicker(open ? 'returnDate' : null)}
+          />
         </div>
         <div>
           <Label required>Return Time</Label>
-          <Input type="time" value={data.returnTime} onChange={e => set({ ...data, returnTime: e.target.value })} required />
+          <BookingTimeField
+            id="rt-returnTime"
+            value={data.returnTime}
+            onChange={v => set({ ...data, returnTime: v })}
+            required
+            ariaLabel="Return time"
+            open={openPicker === 'returnTime'}
+            onOpenChange={open => setOpenPicker(open ? 'returnTime' : null)}
+          />
         </div>
       </Grid2>
     </FieldGroup>
@@ -293,6 +312,7 @@ function MultiDayFields({ data, set }) {
 }
 
 function RentalWithDriverFields({ data, set }) {
+  const [openPicker, setOpenPicker] = useState(null)
   return (
     <FieldGroup title="Rental Period" icon={Clock}>
       <div>
@@ -302,11 +322,27 @@ function RentalWithDriverFields({ data, set }) {
       <Grid2>
         <div>
           <Label required>Pickup Time</Label>
-          <Input type="time" value={data.pickupTime} onChange={e => set({ ...data, pickupTime: e.target.value })} required />
+          <BookingTimeField
+            id="rtw-pickupTime"
+            value={data.pickupTime}
+            onChange={v => set({ ...data, pickupTime: v })}
+            required
+            ariaLabel="Pickup time"
+            open={openPicker === 'pickupTime'}
+            onOpenChange={open => setOpenPicker(open ? 'pickupTime' : null)}
+          />
         </div>
         <div>
           <Label required>Return Time</Label>
-          <Input type="time" value={data.returnTime} onChange={e => set({ ...data, returnTime: e.target.value })} required />
+          <BookingTimeField
+            id="rtw-returnTime"
+            value={data.returnTime}
+            onChange={v => set({ ...data, returnTime: v })}
+            required
+            ariaLabel="Return time"
+            open={openPicker === 'returnTime'}
+            onOpenChange={open => setOpenPicker(open ? 'returnTime' : null)}
+          />
         </div>
       </Grid2>
       <div className="flex items-start gap-2.5 bg-teal-50 dark:bg-teal-900/15 rounded-xl p-3 border border-teal-100 dark:border-teal-800/30">
@@ -320,6 +356,7 @@ function RentalWithDriverFields({ data, set }) {
 }
 
 function SelfDriveFields({ data, set }) {
+  const [openPicker, setOpenPicker] = useState(null)
   return (
     <FieldGroup title="Self Drive Details" icon={Key}>
       <div>
@@ -329,11 +366,27 @@ function SelfDriveFields({ data, set }) {
       <Grid2>
         <div>
           <Label required>Pickup Time</Label>
-          <Input type="time" value={data.pickupTime} onChange={e => set({ ...data, pickupTime: e.target.value })} required />
+          <BookingTimeField
+            id="sd-pickupTime"
+            value={data.pickupTime}
+            onChange={v => set({ ...data, pickupTime: v })}
+            required
+            ariaLabel="Pickup time"
+            open={openPicker === 'pickupTime'}
+            onOpenChange={open => setOpenPicker(open ? 'pickupTime' : null)}
+          />
         </div>
         <div>
           <Label required>Return Time</Label>
-          <Input type="time" value={data.returnTime} onChange={e => set({ ...data, returnTime: e.target.value })} required />
+          <BookingTimeField
+            id="sd-returnTime"
+            value={data.returnTime}
+            onChange={v => set({ ...data, returnTime: v })}
+            required
+            ariaLabel="Return time"
+            open={openPicker === 'returnTime'}
+            onOpenChange={open => setOpenPicker(open ? 'returnTime' : null)}
+          />
         </div>
       </Grid2>
       <div>
@@ -410,6 +463,7 @@ export default function CreateTrip() {
   const [errors,     setErrors]     = useState({})
   const [drivers,    setDrivers]    = useState([])
   const [vehicles,   setVehicles]   = useState([])
+  const [scheduleOpenPicker, setScheduleOpenPicker] = useState(null)
 
   useEffect(() => {
     loadDrivers().then(d => setDrivers(Array.isArray(d) ? d : [])).catch(err => console.error('[CreateTrip] load drivers failed:', err))
@@ -701,21 +755,28 @@ export default function CreateTrip() {
           <Grid2>
             <div>
               <Label required>Start Date</Label>
-              <Input
-                type="date"
+              <BookingDateField
+                id="ct-startDate"
                 value={common.startDate}
-                onChange={e => setCommon({ ...common, startDate: e.target.value })}
+                onChange={v => setCommon({ ...common, startDate: v })}
                 required
-                className={errors.startDate ? 'border-red-400 dark:border-red-600' : ''}
+                error={errors.startDate}
+                errorId={errors.startDate ? 'ct-startDate-error' : undefined}
+                ariaLabel="Start date"
+                open={scheduleOpenPicker === 'startDate'}
+                onOpenChange={open => setScheduleOpenPicker(open ? 'startDate' : null)}
               />
-              {errors.startDate && <p className="text-xs text-red-500 mt-1">{errors.startDate}</p>}
+              {errors.startDate && <p id="ct-startDate-error" className="text-xs text-red-500 mt-1">{errors.startDate}</p>}
             </div>
             <div>
               <Label>Start Time</Label>
-              <Input
-                type="time"
+              <BookingTimeField
+                id="ct-startTime"
                 value={common.startTime}
-                onChange={e => setCommon({ ...common, startTime: e.target.value })}
+                onChange={v => setCommon({ ...common, startTime: v })}
+                ariaLabel="Start time"
+                open={scheduleOpenPicker === 'startTime'}
+                onOpenChange={open => setScheduleOpenPicker(open ? 'startTime' : null)}
               />
             </div>
           </Grid2>

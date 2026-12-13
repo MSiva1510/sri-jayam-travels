@@ -1,4 +1,4 @@
-import supabase from '../lib/supabase'
+import supabase from '../lib/supabase.js'
 
 export class BaseRepository {
   constructor(tableName, primaryKey = 'id') {
